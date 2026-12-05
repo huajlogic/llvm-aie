@@ -23,6 +23,7 @@
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/RegisterScavenging.h"
+#include "llvm/CodeGen/VirtRegMap.h"
 #include "llvm/CodeGen/TargetFrameLowering.h"
 #include "llvm/CodeGen/TargetRegisterInfo.h"
 #include "llvm/IR/CallingConv.h"
@@ -1003,4 +1004,49 @@ AIE2PSRegisterInfo::matchStatusRegisterBitwidth(Register StatusReg,
   default:
     llvm_unreachable("Unknown status register.");
   }
+}
+
+bool AIE2PSRegisterInfo::getRegAllocationHints(
+    Register VirtReg, ArrayRef<MCPhysReg> Order,
+    SmallVectorImpl<MCPhysReg> &Hints, const MachineFunction &MF,
+    const VirtRegMap *VRM, const LiveRegMatrix *Matrix) const {
+  const bool HardHints = TargetRegisterInfo::getRegAllocationHints(
+      VirtReg, Order, Hints, MF, VRM, Matrix);
+  const MachineRegisterInfo &MRI = MF.getRegInfo();
+  auto IsAcc = [&](Register R) {
+    return R.isVirtual() &&
+           AIE2PS::ACC2048RegClass.hasSubClassEq(MRI.getRegClass(R));
+  };
+  if (!VRM || !IsAcc(VirtReg))
+    return HardHints;
+  // Walk the accumulator chain (an instruction's whole-register accumulator
+  // def <-> use, copies included) breadth first and hint the registers already
+  // assigned along it, nearest first: the chain then stays in one register.
+  SmallSet<MCPhysReg, 4> Seen;
+  Seen.insert(Hints.begin(), Hints.end());
+  SmallVector<Register, 16> Work{VirtReg};
+  SmallSet<Register, 16> Visited;
+  Visited.insert(VirtReg);
+  for (unsigned Head = 0; Head < Work.size() && Head < 64; ++Head) {
+    const Register Cur = Work[Head];
+    if (Cur != VirtReg && VRM->hasPhys(Cur)) {
+      const MCPhysReg P = VRM->getPhys(Cur);
+      if (is_contained(Order, P) && Seen.insert(P).second)
+        Hints.push_back(P);
+      continue; // an assigned register ends the walk on this branch
+    }
+    for (const MachineOperand &MO : MRI.reg_nodbg_operands(Cur)) {
+      if (MO.getSubReg())
+        continue;
+      const MachineInstr &MI = *MO.getParent();
+      for (const MachineOperand &Other : MI.operands()) {
+        if (!Other.isReg() || Other.getSubReg() || Other.isDef() == MO.isDef())
+          continue;
+        const Register R = Other.getReg();
+        if (IsAcc(R) && Visited.insert(R).second)
+          Work.push_back(R);
+      }
+    }
+  }
+  return HardHints;
 }
