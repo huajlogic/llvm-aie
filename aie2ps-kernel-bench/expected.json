@@ -1,0 +1,44 @@
+{
+  "_comment": "Reference numbers of the seven one-core kernels. static: per kernel [bundles, MAC instr, acc stack st, acc stack ld, operand stack st, operand stack ld] from lstcount.py (llvm-objdump of build.sh). board: core cycles per call on vek385-7, 2026-12-05 (every call of a kernel gives the same count). patched = nightly f09f544d + patches 0001-0003.",
+  "static": {
+    "nightly": {
+      "mm_i8_2x2": [69, 16, 0, 0, 0, 0],
+      "mm_i8_2x4": [95, 32, 0, 0, 0, 0],
+      "mm_i8_2x4_unrolled": [305, 192, 16, 16, 57, 65],
+      "gemm_i16": [78, 32, 4, 4, 1, 1],
+      "gemm_bf16": [483, 192, 72, 72, 18, 18],
+      "fir_i16": [392, 64, 0, 0, 115, 115],
+      "ew_i8": [27, 4, 0, 0, 0, 0]
+    },
+    "patched": {
+      "mm_i8_2x2": [69, 16, 0, 0, 0, 0],
+      "mm_i8_2x4": [95, 32, 0, 0, 0, 0],
+      "mm_i8_2x4_unrolled": [239, 192, 0, 0, 7, 7],
+      "gemm_i16": [72, 32, 0, 0, 1, 1],
+      "gemm_bf16": [347, 192, 96, 96, 18, 18],
+      "fir_i16": [392, 64, 0, 0, 115, 115],
+      "ew_i8": [27, 4, 0, 0, 0, 0]
+    }
+  },
+  "board": {
+    "nightly": {
+      "mm_i8_2x2": 1713, "mm_i8_2x4": 1154, "mm_i8_2x4_unrolled": 1164,
+      "gemm_i16": 526, "gemm_bf16": 581, "fir_i16": 3027, "ew_i8": 581
+    },
+    "patched": {
+      "mm_i8_2x2": 1713, "mm_i8_2x4": 1154, "mm_i8_2x4_unrolled": 1021,
+      "gemm_i16": 508, "gemm_bf16": 453, "fir_i16": 3027, "ew_i8": 581
+    }
+  },
+  "board_mlaie": {
+    "_comment": "The same kernels built by mlir-aie (mlir-aie/mlaie_bench.sh: one VE3858 core, a / b / c in banks 2 / 0 / 1), core cycles of the last of 4 calls on vek385-12, 2026-12-06 (the first call of an int8 GEMM is 2 cycles longer).",
+    "nightly": {
+      "mm_i8_2x2": 1547, "mm_i8_2x4": 986, "mm_i8_2x4_unrolled": 1142,
+      "gemm_i16": 481, "gemm_bf16": 535, "fir_i16": 2998, "ew_i8": 526
+    },
+    "patched": {
+      "mm_i8_2x2": 1547, "mm_i8_2x4": 986, "mm_i8_2x4_unrolled": 931,
+      "gemm_i16": 463, "gemm_bf16": 399, "fir_i16": 2998, "ew_i8": 526
+    }
+  }
+}
