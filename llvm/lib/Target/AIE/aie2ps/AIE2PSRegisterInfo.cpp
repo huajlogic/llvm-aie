@@ -27,6 +27,7 @@
 #include "llvm/CodeGen/TargetFrameLowering.h"
 #include "llvm/CodeGen/TargetRegisterInfo.h"
 #include "llvm/IR/CallingConv.h"
+#include "llvm/Support/CommandLine.h"
 #include "llvm/Support/ErrorHandling.h"
 
 #define GET_REGINFO_TARGET_DESC
@@ -1006,6 +1007,19 @@ AIE2PSRegisterInfo::matchStatusRegisterBitwidth(Register StatusReg,
   }
 }
 
+static cl::opt<bool> AccChainHints(
+    "aie2ps-acc-chain-hints", cl::Hidden, cl::init(true),
+    cl::desc("Hint accumulator chains to stay in one register"));
+
+static cl::opt<bool> AccChainHints1024(
+    "aie2ps-acc-chain-hints-1024", cl::Hidden, cl::init(true),
+    cl::desc("Also hint 1024-bit accumulator chains (fp32 accumulation)"));
+
+static cl::opt<bool> AccTailSteer(
+    "aie2ps-acc-tail-steer", cl::Hidden, cl::init(true),
+    cl::desc("Steer an unhinted accumulator chain tail away from registers "
+             "of chains still being allocated"));
+
 bool AIE2PSRegisterInfo::getRegAllocationHints(
     Register VirtReg, ArrayRef<MCPhysReg> Order,
     SmallVectorImpl<MCPhysReg> &Hints, const MachineFunction &MF,
@@ -1014,16 +1028,34 @@ bool AIE2PSRegisterInfo::getRegAllocationHints(
       VirtReg, Order, Hints, MF, VRM, Matrix);
   const MachineRegisterInfo &MRI = MF.getRegInfo();
   auto IsAcc = [&](Register R) {
-    return R.isVirtual() &&
-           AIE2PS::ACC2048RegClass.hasSubClassEq(MRI.getRegClass(R));
+    if (!R.isVirtual())
+      return false;
+    const TargetRegisterClass *RC = MRI.getRegClassOrNull(R);
+    if (!RC)
+      return false;
+    return AIE2PS::ACC2048RegClass.hasSubClassEq(RC) ||
+           (AccChainHints1024 && AIE2PS::ACC1024RegClass.hasSubClassEq(RC));
   };
-  if (!VRM || !IsAcc(VirtReg))
+  if (!AccChainHints || !VRM || !IsAcc(VirtReg))
     return HardHints;
+  // The accumulator neighbours of R: the other whole-register accumulator
+  // operands, on the other side (def <-> use), of every instruction using R.
+  auto ForEachNeighbour = [&](Register R, auto Fn) {
+    for (const MachineOperand &MO : MRI.reg_nodbg_operands(R)) {
+      if (MO.getSubReg())
+        continue;
+      for (const MachineOperand &Other : MO.getParent()->operands())
+        if (Other.isReg() && !Other.getSubReg() &&
+            Other.isDef() != MO.isDef() && IsAcc(Other.getReg()))
+          Fn(Other.getReg());
+    }
+  };
   // Walk the accumulator chain (an instruction's whole-register accumulator
   // def <-> use, copies included) breadth first and hint the registers already
   // assigned along it, nearest first: the chain then stays in one register.
   SmallSet<MCPhysReg, 4> Seen;
   Seen.insert(Hints.begin(), Hints.end());
+  const unsigned NumHardHints = Hints.size();
   SmallVector<Register, 16> Work{VirtReg};
   SmallSet<Register, 16> Visited;
   Visited.insert(VirtReg);
@@ -1035,18 +1067,50 @@ bool AIE2PSRegisterInfo::getRegAllocationHints(
         Hints.push_back(P);
       continue; // an assigned register ends the walk on this branch
     }
-    for (const MachineOperand &MO : MRI.reg_nodbg_operands(Cur)) {
-      if (MO.getSubReg())
-        continue;
-      const MachineInstr &MI = *MO.getParent();
-      for (const MachineOperand &Other : MI.operands()) {
-        if (!Other.isReg() || Other.getSubReg() || Other.isDef() == MO.isDef())
-          continue;
-        const Register R = Other.getReg();
-        if (IsAcc(R) && Visited.insert(R).second)
-          Work.push_back(R);
-      }
-    }
+    ForEachNeighbour(Cur, [&](Register R) {
+      if (Visited.insert(R).second)
+        Work.push_back(R);
+    });
   }
+  if (Hints.size() != NumHardHints)
+    return HardHints;
+  // Never for the pieces the allocator splits off a spilled range: they follow
+  // the spill code's placement.
+  if (!AccTailSteer || VRM->getOriginal(VirtReg) != VirtReg)
+    return HardHints;
+  // Only a chain's tail -- an accumulator read back in parts (stored), never
+  // whole by another MAC -- is steered below; other unhinted accumulators keep
+  // the allocation order, which spill code scheduling depends on.
+  bool Tail = false;
+  for (const MachineOperand &MO : MRI.use_nodbg_operands(VirtReg)) {
+    if (!MO.getSubReg())
+      return HardHints;
+    Tail = true;
+  }
+  if (!Tail)
+    return HardHints;
+  // No register on this chain yet (often a long, low-weight tail value that
+  // the allocator takes first). Steer it away from the registers of chains
+  // that are still being allocated -- an assigned accumulator with an
+  // unassigned neighbour -- or those chains find their register taken later
+  // and the allocator falls back to evictions and spills.
+  SmallSet<MCPhysReg, 8> Claimed;
+  for (unsigned I = 0, E = MRI.getNumVirtRegs(); I != E; ++I) {
+    const Register R = Register::index2VirtReg(I);
+    if (Visited.count(R) || !IsAcc(R) || !VRM->hasPhys(R) ||
+        MRI.reg_nodbg_empty(R))
+      continue;
+    bool Open = false;
+    ForEachNeighbour(R, [&](Register N) {
+      Open |= !VRM->hasPhys(N) && !Visited.count(N);
+    });
+    if (Open)
+      Claimed.insert(VRM->getPhys(R));
+  }
+  if (Claimed.empty())
+    return HardHints;
+  for (MCPhysReg P : Order)
+    if (!Claimed.count(P) && Seen.insert(P).second)
+      Hints.push_back(P);
   return HardHints;
 }
