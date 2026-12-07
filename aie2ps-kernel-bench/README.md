@@ -47,6 +47,10 @@ export XILINX_VITIS=/path/Vitis          # AIE API headers ($XILINX_VITIS/aietoo
   operands is deterministic: all four calls of a kernel give the same count.
 * Lit tests of the commits: `llvm/test/CodeGen/AIE/aie2ps/acc-chain-tail-steer.ll` (`mm_i8_2x4`'s IR),
   `acc-chain-fp32-hints.ll` (`gemm_bf16`'s IR), `sink-preheader-loads.ll`.
+* Through mlir-aie: `mlir-aie/mlaie_bench.sh` builds every kernel as an mlir-aie design for one VE3858 core with
+  `aiecc` and the llvm-aie under test, checks the static counts and runs them on a VEK385 with a loader on plain
+  aie-rt (baremetal, or under Linux with the kernel's AI Engine driver); see [mlir-aie/README.md](mlir-aie/README.md). Same kernel code, the same four
+  kernels faster (2 x 4 unrolled -18.5 %, bf16 -25.4 %, int16 -3.7 %).
 * `bundlemix.py <function> <listing>...` classifies every bundle of a function (MAC / nop only / stack move /
   other) and splits stack moves into hidden (in a MAC bundle) and exposed.
 

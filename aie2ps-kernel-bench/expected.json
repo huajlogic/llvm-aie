@@ -29,5 +29,16 @@
       "mm_i8_2x2": 1713, "mm_i8_2x4": 1154, "mm_i8_2x4_unrolled": 1021,
       "gemm_i16": 508, "gemm_bf16": 453, "fir_i16": 3027, "ew_i8": 581
     }
+  },
+  "board_mlaie": {
+    "_comment": "The same kernels built by mlir-aie (mlir-aie/mlaie_bench.sh: one VE3858 core, a / b / c in banks 2 / 0 / 1), core cycles of the last of 4 calls on vek385-12, 2026-12-06 (the first call of an int8 GEMM is 2 cycles longer).",
+    "nightly": {
+      "mm_i8_2x2": 1547, "mm_i8_2x4": 986, "mm_i8_2x4_unrolled": 1142,
+      "gemm_i16": 481, "gemm_bf16": 535, "fir_i16": 2998, "ew_i8": 526
+    },
+    "patched": {
+      "mm_i8_2x2": 1547, "mm_i8_2x4": 986, "mm_i8_2x4_unrolled": 931,
+      "gemm_i16": 463, "gemm_bf16": 399, "fir_i16": 2998, "ew_i8": 526
+    }
   }
 }
